@@ -5,9 +5,16 @@ import {chmod} from 'fs/promises';
 import {uniq} from 'lodash-es';
 import path from 'path';
 import {CAConfig, CertConfig} from '../certs/types.js';
+import {IForeLogger} from '../utils/foreLogger/types.js';
 import {resolvePathUnderWorkingDir} from '../utils/resolvePathUnderWorkingDir.js';
 import {extractHostnames, MongoRunConfig} from './mongoRunConfig.js';
+import {
+  restoreBindMountOwnershipForMongoSslCerts,
+  setBindMountOwnershipForMongoSslCerts,
+} from './mongoSslCertOwnership.js';
 import {generateMongoPassword, getFirstNonLocalhostBindIp} from './utils.js';
+
+const kDefaultMongoVersion = '8.2.3';
 
 /** Cert output directory name, relative to run config `workingDir`. */
 export const MONGO_CERTS_OUT_DIR = 'mongo-certs-out';
@@ -159,12 +166,19 @@ export async function generateCertConfigForMongod(params: {
   return mongoCertConfig;
 }
 
+function isMongoSslRuntimeKeyFile(name: string): boolean {
+  if (name === 'ca.key.pem') {
+    return false;
+  }
+  return name.endsWith('.key.pem') || name.endsWith('.crt.key.pem');
+}
+
 /**
- * Mongod refuses to use TLS PEMs that are group/world-readable (same as
- * Postgres). Applies to server keys and combined cert+key files in
- * `mongo-certs-out`.
+ * Host-user mode only (`600`) for TLS private keys under `mongo-certs-out`.
+ * Used after generation while files are still host-owned. Does not change
+ * ownership — see {@link ensureMongoSslCertPermissions} for runtime chown.
  */
-export async function ensureMongoSslCertPermissions(
+export async function chmodMongoSslCertKeyFiles(
   mongoRunConfig: MongoRunConfig
 ): Promise<void> {
   const certDir = await resolveMongoCertOutDir(mongoRunConfig);
@@ -174,11 +188,71 @@ export async function ensureMongoSslCertPermissions(
   const names = await fs.promises.readdir(certDir);
   await Promise.all(
     names
-      .filter(
-        name => name.endsWith('.key.pem') || name.endsWith('.crt.key.pem')
-      )
+      .filter(isMongoSslRuntimeKeyFile)
       .map(name => chmod(path.join(certDir, name), 0o600))
   );
+}
+
+/**
+ * Runtime SSL key permissions for bind-mounting into the `mongo` image.
+ * Keys must be mode `600` and owned by container user `mongodb` (UID 999).
+ * Ownership/mode are set inside Docker (host chmod fails after chown to 999).
+ * Leaves `ca.key.pem` host-owned for regeneration.
+ */
+export async function ensureMongoSslCertPermissions(
+  mongoRunConfig: MongoRunConfig,
+  options?: {logger?: IForeLogger}
+): Promise<void> {
+  const certDir = await resolveMongoCertOutDir(mongoRunConfig);
+  if (!(await exists(certDir))) {
+    return;
+  }
+
+  const mongoVersion = mongoRunConfig.mongoVersion ?? kDefaultMongoVersion;
+  try {
+    await setBindMountOwnershipForMongoSslCerts({
+      hostCertDir: certDir,
+      mongoVersion,
+    });
+    options?.logger?.log(
+      'Set SSL certificate ownership for MongoDB (mongodb:mongodb)'
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `Failed to set SSL certificate ownership for Docker mount at ${certDir}: ${msg}`
+    );
+  }
+}
+
+/**
+ * Returns runtime TLS keys to the invoking host user so `generate-certs` /
+ * manual replace still work after keys were chowned for mongod.
+ */
+export async function restoreMongoSslCertOwnershipForHost(
+  mongoRunConfig: MongoRunConfig,
+  options?: {logger?: IForeLogger}
+): Promise<void> {
+  const certDir = await resolveMongoCertOutDir(mongoRunConfig);
+  if (!(await exists(certDir))) {
+    return;
+  }
+
+  const mongoVersion = mongoRunConfig.mongoVersion ?? kDefaultMongoVersion;
+  try {
+    await restoreBindMountOwnershipForMongoSslCerts({
+      hostCertDir: certDir,
+      mongoVersion,
+    });
+    options?.logger?.log(
+      'Restored SSL certificate ownership to the host user for management'
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `Failed to restore SSL certificate ownership for host management at ${certDir}: ${msg}`
+    );
+  }
 }
 
 export async function generateMongoCertConfigsMain(params: {

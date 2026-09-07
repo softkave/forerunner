@@ -237,10 +237,9 @@ export async function startMongodInstance(params: {
   await ensureDir(dataDir);
   await ensureDir(systemLogDir);
   await ensureDir(configDir);
-  // Mongo container runs as user 'mongodb' (UID 999); make data and log dirs
-  // writable so it can create files.
-  // await chmod(dataDir, 0o777);
-  // await chmod(systemLogDir, 0o777);
+  // Mongo container runs as user 'mongodb' (UID 999); TLS keys must be owned by
+  // that user with mode 600. Applied here so rolling restart also picks it up.
+  await ensureMongoSslCertPermissions(mongoRunConfig, {logger});
   await generateMongoDockerConfigForMongod({
     instanceNumber,
     mongoRunConfig,
@@ -433,9 +432,9 @@ export async function startMongoMain(params: {
     await ensureDockerNetwork(mongoRunConfig.dockerNetwork);
   }
 
-  // Generate certificates if not already present
+  // Generate certificates if not already present. Per-instance start applies
+  // mongodb ownership on TLS keys before docker run.
   await ensureMongoCertificates({mongoRunConfig, logger});
-  await ensureMongoSslCertPermissions(mongoRunConfig);
 
   for (let i = 1; i <= mongoRunConfig.ports.length; i++) {
     await startMongodInstance({

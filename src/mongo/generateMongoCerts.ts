@@ -1,13 +1,15 @@
 import {generateCA} from '../certs/caGenerator.js';
 import {generateCert} from '../certs/certGenerator.js';
+import {ensureDockerAvailable} from '../utils/docker.js';
 import {ConsoleForeLogger} from '../utils/exports.js';
 import {IForeLogger} from '../utils/foreLogger/types.js';
 import {resolveWorkingDir} from '../utils/resolvePathUnderWorkingDir.js';
 import {
-  ensureMongoSslCertPermissions,
+  chmodMongoSslCertKeyFiles,
   generateMongoCertConfigsMain,
   getMongoCertCAConfigFilePath,
   getMongoCertConfigFilePath,
+  restoreMongoSslCertOwnershipForHost,
 } from './generateMongoCertConfigs.js';
 import {MongoRunConfig} from './mongoRunConfig.js';
 
@@ -54,6 +56,12 @@ export async function generateMongoCertsMain(params: {
     overwrite: overwriteConfig,
   });
 
+  // Keys may be mongodb-owned from a previous `mongo start`; restore so host
+  // openssl/forerunner can replace them. Leave host-owned afterward — `mongo
+  // start` re-applies mongodb ownership for the container.
+  await ensureDockerAvailable();
+  await restoreMongoSslCertOwnershipForHost(mongoRunConfig, {logger});
+
   const caConfig = getMongoCertCAConfigFilePath(mongoRunConfig);
   await generateCA({
     opts: {
@@ -76,5 +84,5 @@ export async function generateMongoCertsMain(params: {
       logger,
     });
   }
-  await ensureMongoSslCertPermissions(mongoRunConfig);
+  await chmodMongoSslCertKeyFiles(mongoRunConfig);
 }

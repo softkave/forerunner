@@ -6,6 +6,7 @@ export * from './generateMongoCertConfigs.js';
 export * from './generateMongoCerts.js';
 export * from './generateMongodConfigs.js';
 export * from './mongoRunConfig.js';
+export * from './mongoSslCertOwnership.js';
 export * from './printMongoUri.js';
 export * from './quickStartConfig.js';
 export * from './replicaSetStatus.js';

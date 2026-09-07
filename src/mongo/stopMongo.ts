@@ -1,4 +1,5 @@
 import {execFile} from 'child_process';
+import {promisify} from 'util';
 import {
   containerExists,
   ensureDockerAvailable,
@@ -8,9 +9,9 @@ import {
 import {ConsoleForeLogger} from '../utils/foreLogger/ConsoleForeLogger.js';
 import {IForeLogger} from '../utils/foreLogger/types.js';
 import {getInstanceRunName} from './constants.js';
+import {restoreMongoSslCertOwnershipForHost} from './generateMongoCertConfigs.js';
 import {MongoRunConfig} from './mongoRunConfig.js';
 import {getDockerContainerName} from './startMongo.js';
-import {promisify} from 'util';
 
 const execFileAsync = promisify(execFile);
 
@@ -106,4 +107,8 @@ export async function stopMongoMain(params: {
   if (mongoRunConfig.dockerNetwork) {
     await removeDockerNetwork(mongoRunConfig.dockerNetwork);
   }
+
+  // After all members are stopped, return TLS keys to the host user so
+  // generate-certs / manual replace work without sudo.
+  await restoreMongoSslCertOwnershipForHost(mongoRunConfig, {logger});
 }

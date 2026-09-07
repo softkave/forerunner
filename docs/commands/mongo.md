@@ -100,6 +100,8 @@ softkave-forerunner mongo generate-certs -c <config-path> [options]
 
 **Description**: Generates MongoDB certificate configurations and certificates (CA and instance certs). This command combines both certificate config generation and certificate generation into a single command.
 
+Runtime TLS private keys may be owned by the container `mongodb` user after `mongo start`. This command restores them to the invoking host user before regenerating, then leaves them host-owned (`chmod 600`). The next `mongo start` sets `mongodb:mongodb` ownership again for the container. `ca.key.pem` is never given to the container user.
+
 **Options:**
 
 - `-c, --config <path>` - Path to mongo run config file (required)
@@ -117,7 +119,7 @@ softkave-forerunner mongo start [options]
 softkave-forerunner mongo start -c <config-path> [options]
 ```
 
-**Description**: Starts MongoDB instances and sets up the replica set (if not already setup). **If not already present**, this command will automatically generate certificate configs and certificates before starting instances. SSL/TLS is always enabled. The replica set is initialized automatically if it hasn't been initialized yet. Use `--setup-users` to also setup users after starting.
+**Description**: Starts MongoDB instances and sets up the replica set (if not already setup). **If not already present**, this command will automatically generate certificate configs and certificates before starting instances. SSL/TLS is always enabled. Before each container start, runtime TLS private keys under `mongo-certs-out` are set to `mongodb:mongodb` mode `600` so mongod can read them. The replica set is initialized automatically if it hasn't been initialized yet. Use `--setup-users` to also setup users after starting.
 
 When `-c, --config` is omitted, Forerunner uses a temporary in-memory config generated from the CLI flags for local development. This is the quickest way to start a local replica set without writing a config file.
 
@@ -143,6 +145,8 @@ When `-c, --config` is omitted, Forerunner uses a temporary in-memory config gen
 ```bash
 softkave-forerunner mongo stop -c <config-path> [options]
 ```
+
+**Description**: Stops and removes MongoDB Docker containers. After all members are stopped, restores runtime TLS private key ownership to the invoking host user so certificates can be managed without sudo.
 
 **Options:**
 
