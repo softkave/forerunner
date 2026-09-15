@@ -65,7 +65,7 @@ export class RunEnvCommandError extends Error {
     if (output) {
       lines.push('', '--- command output ---', output);
     } else {
-      lines.push('', 'The command produced no captured output.');
+      lines.push('', 'The command produced no output on stdout or stderr.');
     }
 
     return lines.join('\n');

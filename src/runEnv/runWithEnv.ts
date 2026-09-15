@@ -44,24 +44,22 @@ function spawnCommandWithCapturedOutput(
   env: NodeJS.ProcessEnv
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    const hasTTY =
-      Boolean(process.stdin.isTTY) &&
-      Boolean(process.stdout.isTTY) &&
-      Boolean(process.stderr.isTTY);
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
 
+    // Always pipe stdout/stderr so failures can include the real command output.
+    // Previously TTY sessions used stdio inherit, which left RunEnvCommandError
+    // with empty buffers and the misleading "no captured output" message.
+    // stdin stays inherited so interactive child prompts still work.
     const child = spawn(command, [], {
       shell: true,
       cwd,
-      stdio: hasTTY ? 'inherit' : ['inherit', 'pipe', 'pipe'],
+      stdio: ['inherit', 'pipe', 'pipe'],
       env,
     });
 
-    if (!hasTTY) {
-      child.stdout?.pipe(teeStream(stdoutChunks, process.stdout));
-      child.stderr?.pipe(teeStream(stderrChunks, process.stderr));
-    }
+    child.stdout?.pipe(teeStream(stdoutChunks, process.stdout));
+    child.stderr?.pipe(teeStream(stderrChunks, process.stderr));
 
     child.on('error', err => reject(err));
     child.on('close', (code, signal) => {

@@ -1,3 +1,4 @@
+import {PassThrough} from 'node:stream';
 import {afterEach, describe, expect, test, vi} from 'vitest';
 
 const {spawnMock, loadEnvForCwdMock} = vi.hoisted(() => ({
@@ -41,8 +42,8 @@ afterEach(() => {
   }
 });
 
-describe('runWithEnvMain TTY handling', () => {
-  test('uses inherited stdio when the parent process has a TTY', async () => {
+describe('runWithEnvMain stdio handling', () => {
+  test('pipes stdout/stderr (with inherited stdin) even when the parent has a TTY', async () => {
     Object.defineProperty(process.stdin, 'isTTY', {
       configurable: true,
       value: true,
@@ -61,7 +62,15 @@ describe('runWithEnvMain TTY handling', () => {
       logLabels: ['.env'],
     });
 
-    const child: {on: ReturnType<typeof vi.fn>} = {
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const child: {
+      stdout: PassThrough;
+      stderr: PassThrough;
+      on: ReturnType<typeof vi.fn>;
+    } = {
+      stdout,
+      stderr,
       on: vi.fn((event: string, handler: (...args: any[]) => void) => {
         if (event === 'close') {
           queueMicrotask(() => handler(0, null));
@@ -88,7 +97,7 @@ describe('runWithEnvMain TTY handling', () => {
         cwd: '/tmp/project',
         env: {FOO: 'bar'},
         shell: true,
-        stdio: 'inherit',
+        stdio: ['inherit', 'pipe', 'pipe'],
       })
     );
   });
