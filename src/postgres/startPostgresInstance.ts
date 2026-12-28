@@ -396,13 +396,6 @@ export async function startPostgresInstance(params: {
     await ensurePostgresSslCertPermissions(postgresRunConfig, {logger});
   }
 
-  // Ensure volume exists
-  await ensureVolume({
-    volumeName,
-    keep: postgresRunConfig.keep ?? false,
-    logger,
-  });
-
   if (await isContainerRunning(containerName)) {
     logger.log(
       `Container ${containerName} is already running; skipping new container start`
@@ -442,6 +435,13 @@ export async function startPostgresInstance(params: {
   }
 
   await ensureContainerNotRunning({containerName, logger});
+
+  // Ensure volume exists
+  await ensureVolume({
+    volumeName,
+    keep: postgresRunConfig.keep ?? true,
+    logger,
+  });
 
   // Build Docker command arguments
   const envVars = buildDockerEnvVars({postgresRunConfig});

@@ -50,6 +50,7 @@ import {
   generatePostgresCertConfigsMain,
   generatePostgresCertsMain,
   getPostgresRunConfig,
+  type PostgresRunConfig,
   postgresRunConfigSchema,
   printPostgresUriMain,
   scaffoldPostgresConfig,
@@ -759,7 +760,7 @@ postgresProgram
   .option('--container-name <name>', 'Container name (required if no config)')
   .option('--version <version>', 'PostgreSQL version')
   .option('--volume-name <name>', 'Volume name')
-  .option('--keep', 'Keep data across restarts', false)
+  .option('--keep', 'Keep data across restarts (default)')
   .option(
     '--user <username>',
     'Admin username (with --password enables auth for quick setup)'
@@ -787,9 +788,16 @@ postgresProgram
           );
         }
 
-        const authEnabled = Boolean(options.user) && Boolean(options.password);
+        const authEnabled =
+          options.user !== undefined || options.password !== undefined;
+        if (authEnabled && !options.user?.trim()) {
+          throw new Error('Provide a non-empty --user with --password');
+        }
+        if (authEnabled && !options.password?.trim()) {
+          throw new Error('Provide a non-empty --password with --user');
+        }
 
-        const config: any = {
+        const config: Record<string, unknown> = {
           port: parseInt(options.port, 10),
           containerName: options.containerName,
           authorization: authEnabled ? 'enabled' : 'disabled',
@@ -872,7 +880,7 @@ postgresProgram
     const logger = new ConsoleForeLogger({silent: options.silent});
     try {
       let containerName: string;
-      let postgresRunConfig: any;
+      let postgresRunConfig: PostgresRunConfig | undefined;
 
       if (options.config) {
         postgresRunConfig = await getPostgresRunConfig({

@@ -1,6 +1,11 @@
-import {describe, expect, test} from 'vitest';
+import {describe, expect, test, vi} from 'vitest';
 import {ConsoleForeLogger} from '../../utils/exports.js';
-import {generateMongoPassword, printMongoUriMain} from '../index.js';
+import {
+  getMongoUriForInstance,
+  getMongoUriForReplicaSet,
+  generateMongoPassword,
+  printMongoUriMain,
+} from '../index.js';
 import {MongoRunConfig} from '../mongoRunConfig.js';
 
 const mongoRunConfig: MongoRunConfig = {
@@ -118,3 +123,27 @@ describe('printMongoUri', () => {
     expect(uri).toContain(`replicaSet=${mongoRunConfig.replicaSetName}`);
   });
 });
+
+test.each(['instance', 'replicaSet'] as const)(
+  '%s only prints credentials on explicit print-uri',
+  async connectionType => {
+    const log = vi.fn();
+    const params = {
+      mongoRunConfig,
+      instanceNumber: 1,
+      connectionType,
+      username: 'tester',
+      password: 'demo@:/?#',
+      logger: {...logger, log},
+    };
+    const uri =
+      connectionType === 'instance'
+        ? await getMongoUriForInstance(params)
+        : await getMongoUriForReplicaSet(params);
+    expect(uri).toContain(encodeURIComponent(params.password));
+    expect(log).not.toHaveBeenCalled();
+    await printMongoUriMain(params);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith('MongoDB URI:', uri);
+  }
+);
