@@ -90,12 +90,12 @@ softkave-forerunner postgres start [options]
 - `--working-dir <dir>` - Working directory
 - `--version <version>` - PostgreSQL version (default: `"18"`; supported: `"16"`, `"17"`, `"18"`)
 - `--volume-name <name>` - Volume name (defaults to container name)
-- `--keep` - Keep data across restarts
-- `--username <username>` - Admin username
+- `--keep` - Keep data across restarts (now the default). For disposable instances set `"keep": false` in a config file.
+- `--user <username>` - Admin username
 - `--password <password>` - Admin password
 - `--db <dbname>` - Default database name
 
-**Authorization**: When both `--username` and `--password` are provided, authorization is set to `enabled` (scram-sha-256). When either is omitted, authorization is `disabled` (trust).
+**Authorization**: When both `--user` and `--password` are provided, authorization is set to `enabled` (scram-sha-256). Omit both for trust mode. A missing or blank value in a credential pair stops startup before Docker runs.
 
 #### Stop PostgreSQL Instance
 
@@ -109,7 +109,7 @@ softkave-forerunner postgres stop [options]
 
 - `-c, --config <path>` - Path to postgres run config file (optional if container name provided)
 - `--container-name <name>` - Container name (required if no config)
-- `--remove-volume` - Remove volume on stop (default: false)
+- `--remove-volume` - Remove the volume on stop even when kept by default. Configs with `"keep": false` already remove it on stop.
 - `-s, --silent` - Silent mode
 
 #### Setup PostgreSQL Users

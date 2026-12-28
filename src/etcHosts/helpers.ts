@@ -1,9 +1,11 @@
 /* eslint-disable n/no-process-exit */
 
 import assert from 'assert';
+import {isIP} from 'node:net';
 import {execFile} from 'child_process';
 import fs, {promises as fsp} from 'fs';
-import {exists} from 'fs-extra';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
 import {promisify} from 'util';
 import {ConsoleForeLogger} from '../utils/foreLogger/ConsoleForeLogger.js';
 import {IForeLogger} from '../utils/foreLogger/types.js';
@@ -19,52 +21,68 @@ export interface HostEntry {
   comment?: string;
 }
 
+function parseHostsLine(line: string) {
+  const hash = line.indexOf('#');
+  const mapping = hash < 0 ? line : line.slice(0, hash);
+  const comment = hash < 0 ? '' : line.slice(hash);
+  const [ip, ...names] = mapping.trim().split(/\s+/);
+  return {ip, names, comment};
+}
+
 export function parseHostsFile(params: {content: string}): HostEntry[] {
-  const {content} = params;
-  const lines = content.split('\n');
-  const entries: HostEntry[] = [];
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed && !trimmed.startsWith('#')) {
-      const parts = trimmed.split(/\s+/);
-      if (parts.length >= 2) {
-        entries.push({
-          ip: parts[0],
-          hostname: parts[1],
-          comment: parts.slice(2).join(' '),
-        });
-      }
-    }
-  }
-
-  return entries;
+  return params.content.split(/\r?\n/).flatMap(line => {
+    const {ip, names, comment} = parseHostsLine(line);
+    return names.map(hostname => ({ip, hostname, comment}));
+  });
 }
 
 export function formatHostsFile(params: {entries: HostEntry[]}): string {
-  const {entries} = params;
-  const uniqueEntries = entries.filter(
-    (entry, index, self) =>
-      index === self.findIndex(t => t.hostname === entry.hostname)
-  );
-  const lines: string[] = [];
+  return params.entries
+    .map(
+      ({ip, hostname, comment}) =>
+        [ip, hostname, comment].filter(Boolean).join('\t') + '\n'
+    )
+    .join('');
+}
 
-  // Add header comment
-  lines.push('# Hosts file applied by etcHosts script');
-  lines.push('# Generated on: ' + new Date().toISOString());
-  lines.push('');
-
-  // Add entries
-  for (const entry of uniqueEntries) {
-    const line = `${entry.ip}\t${entry.hostname}`;
-    if (entry.comment) {
-      lines.push(line + '\t' + entry.comment);
-    } else {
-      lines.push(line);
-    }
+/** Edit only matching lines. Setting one address family leaves the other intact. */
+function editHostname(
+  content: string,
+  hostname: string,
+  targetIp?: string
+): string {
+  assert.ok(/^[^\s#]+$/.test(hostname), 'Invalid hostname');
+  if (targetIp !== undefined) {
+    assert.ok(isIP(targetIp), 'Invalid IP address');
   }
-
-  return lines.join('\n') + '\n';
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  let mapped = false;
+  const edited = content.replace(
+    /([^\r\n]+)(\r?\n|$)/g,
+    (original, line: string, ending: string) => {
+      const {ip, names, comment} = parseHostsLine(line);
+      if (
+        !names.includes(hostname) ||
+        (targetIp && isIP(ip) !== isIP(targetIp))
+      ) {
+        return original;
+      }
+      const siblings = names.filter(name => name !== hostname);
+      const remaining = siblings.length
+        ? [ip, siblings.join(' '), comment].filter(Boolean).join('\t')
+        : comment;
+      if (!targetIp) return remaining ? remaining + ending : '';
+      if (mapped) return original;
+      mapped = true;
+      if (ip === targetIp) return original;
+      if (!siblings.length) return line.replace(ip, targetIp) + ending;
+      // Move just the requested alias, keeping its siblings on the original IP.
+      return remaining + eol + targetIp + '\t' + hostname + ending;
+    }
+  );
+  if (!targetIp || mapped) return edited;
+  const separator = edited && !edited.endsWith('\n') ? eol : '';
+  return edited + separator + targetIp + '\t' + hostname + eol;
 }
 
 export async function backupHostsFile(params: {
@@ -143,53 +161,71 @@ export async function readHostsFile<TDontExitOnError extends boolean>(params: {
   }
 }
 
+async function copyWithSudo(
+  target: string,
+  content: Buffer,
+  logger: IForeLogger
+) {
+  const dir = await fsp.mkdtemp(join(tmpdir(), 'forerunner-hosts-'));
+  try {
+    const source = join(dir, 'hosts');
+    await fsp.writeFile(source, content, {mode: 0o600, flag: 'wx'});
+    await execFileAsync('sudo', ['cp', source, target]);
+  } finally {
+    await fsp.rm(dir, {recursive: true, force: true}).catch(error => {
+      logger.error('Failed to clean up hosts temporary directory:', error);
+    });
+  }
+}
+
+/** Keep the target inode and permissions. Never use the global backup for automatic recovery. */
 export async function writeHostsFile(params: {
   content: string;
   hostsFilePath?: string;
   logger: IForeLogger;
   dontExitOnError?: boolean;
+  expectedContent?: string;
 }): Promise<void> {
-  const {
-    content,
-    hostsFilePath = HOSTS_FILE,
-    logger = new ConsoleForeLogger({silent: true}),
-    dontExitOnError = false,
-  } = params;
-
-  try {
-    // Check if we have write permissions
-    if (!(await exists(hostsFilePath))) {
-      logger.error('Hosts file does not exist');
-      logger.onSilentFail(new Error('Hosts file does not exist'));
-      if (!dontExitOnError) {
-        process.exit(1);
-      }
-      return;
-    }
-
-    // Try to write directly first
-    try {
-      await fsp.writeFile(hostsFilePath, content, 'utf8');
-      logger.log('Hosts file updated successfully');
-      return;
-    } catch (writeError) {
-      logger.log('Direct write failed, attempting with sudo...');
-    }
-
-    // If direct write fails, use sudo
-    const tempFile = '/tmp/hosts.tmp';
-    await fsp.writeFile(tempFile, content, 'utf8');
-    await execFileAsync('sudo', ['cp', tempFile, hostsFilePath]);
-    await execFileAsync('rm', [tempFile]);
-    logger.log('Hosts file updated successfully with sudo');
-  } catch (error) {
-    logger.error('Failed to write hosts file:', error);
-    logger.onSilentFail(error);
-    await restoreHostsFile({dontExitOnError, logger});
-    if (!dontExitOnError) {
-      process.exit(1);
-    }
+  const {content, logger, expectedContent} = params;
+  const target = resolve(params.hostsFilePath ?? HOSTS_FILE);
+  const snapshot = await fsp.readFile(target);
+  if (
+    expectedContent !== undefined &&
+    snapshot.toString() !== expectedContent
+  ) {
+    throw new Error('Hosts file changed during editing. Retry the operation.');
   }
+  const next = Buffer.from(content);
+  if (snapshot.equals(next)) return;
+
+  let privileged = false;
+  try {
+    try {
+      await fsp.writeFile(target, next);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EACCES' && code !== 'EPERM') throw error;
+      privileged = true;
+      logger.log('Write permission required, attempting with sudo...');
+      await copyWithSudo(target, next, logger);
+    }
+  } catch (error) {
+    // Avoid overwriting another editor's changes or prompting again on a denied copy.
+    try {
+      const current = await fsp.readFile(target);
+      if (
+        !current.equals(snapshot) &&
+        next.subarray(0, current.length).equals(current)
+      ) {
+        if (privileged) await copyWithSudo(target, snapshot, logger);
+        else await fsp.writeFile(target, snapshot);
+      }
+    } catch (restoreError) {
+      logger.error('Failed to restore hosts file:', restoreError);
+    }
+    throw error;
+  }
+  logger.log('Hosts file updated successfully');
 }
 
 export async function canWriteHostsFileDirectly(
@@ -227,37 +263,16 @@ export async function setHosts(params: SetHostsParams): Promise<void> {
     return;
   }
 
-  const content = await readHostsFile({hostsFilePath, logger});
-  assert.ok(content, 'Hosts file not found');
-  const entries = parseHostsFile({content});
-  let madeChange = false;
-
-  for (const host of hosts) {
-    const ip = host.ip ?? '127.0.0.1';
-    const existingIndex = entries.findIndex(
-      entry => entry.hostname === host.hostname
-    );
-    if (existingIndex !== -1) {
-      if (entries[existingIndex]!.ip === ip) {
-        continue;
-      }
-      entries[existingIndex]!.ip = ip;
-      logger.log(`Updated existing entry for ${host.hostname} to ${ip}`);
-      madeChange = true;
-    } else {
-      entries.push({ip, hostname: host.hostname});
-      logger.log(`Added new entry for ${host.hostname} to ${ip}`);
-      madeChange = true;
-    }
+  const content = await fsp.readFile(hostsFilePath, 'utf8');
+  let newContent = content;
+  for (const {hostname, ip = '127.0.0.1'} of hosts) {
+    newContent = editHostname(newContent, hostname, ip);
   }
+  if (newContent === content) return;
 
-  if (!madeChange) {
-    return;
-  }
-
-  const newContent = formatHostsFile({entries});
   await writeHostsFile({
     content: newContent,
+    expectedContent: content,
     hostsFilePath,
     logger,
     dontExitOnError,
@@ -290,22 +305,16 @@ export async function removeHost(params: {
 
   logger.log(`Removing ${hostname}`);
 
-  const content = await readHostsFile({hostsFilePath, logger});
-  assert.ok(content, 'Hosts file not found');
-  const entries = parseHostsFile({content});
-
-  const initialLength = entries.length;
-  const filteredEntries = entries.filter(entry => entry.hostname !== hostname);
-
-  if (filteredEntries.length === initialLength) {
+  const content = await fsp.readFile(hostsFilePath, 'utf8');
+  const newContent = editHostname(content, hostname);
+  if (newContent === content) {
     logger.log(`Hostname ${hostname} not found in hosts file`);
     return;
   }
 
-  logger.log(`Removed ${hostname} from hosts file`);
-  const newContent = formatHostsFile({entries: filteredEntries});
   await writeHostsFile({
     content: newContent,
+    expectedContent: content,
     hostsFilePath,
     logger,
     dontExitOnError,
@@ -324,7 +333,7 @@ export async function listHosts(params: {
   } = params;
 
   const content = await readHostsFile({hostsFilePath, dontExitOnError, logger});
-  assert.ok(content, 'Hosts file not found');
+  assert.ok(content !== undefined, 'Hosts file not found');
   const entries = parseHostsFile({content});
 
   if (entries.length === 0) {

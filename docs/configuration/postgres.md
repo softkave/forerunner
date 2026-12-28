@@ -58,8 +58,8 @@ The PostgreSQL commands require a configuration file that specifies port, contai
 
 - **Description**: Whether to keep data across restarts
 - **Example**: `true`
-- **Default**: `false`
-- **Note**: When `false`, existing volumes are removed on start
+- **Default**: `true`
+- **Migration**: Older versions treated an omitted `keep` as `false`. Existing volumes now survive start and stop unless you explicitly set `"keep": false` for disposable data or run `postgres stop --remove-volume`. With `"keep": false`, starting a new container deletes its existing volume first, and stopping it deletes the volume too.
 
 **`discoverability`** (`"local"` | `"global"`, optional)
 

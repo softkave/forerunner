@@ -52,9 +52,7 @@ export async function stopPostgresInstance(params: {
   }
 
   // Handle volume removal
-  const shouldRemoveVolume =
-    removeVolume ||
-    (postgresRunConfig !== undefined && !postgresRunConfig.keep);
+  const shouldRemoveVolume = removeVolume || postgresRunConfig?.keep === false;
 
   if (shouldRemoveVolume) {
     const volumeName =

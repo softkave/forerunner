@@ -91,7 +91,7 @@ export const postgresRunConfigSchema = z
     workingDir: data.workingDir ?? '.',
     postgresVersion: data.postgresVersion ?? '18',
     volumeName: data.volumeName ?? data.containerName,
-    keep: data.keep ?? false,
+    keep: data.keep ?? true,
     authorization: data.authorization ?? 'disabled',
     ssl: data.ssl ?? 'disabled',
     discoverability: data.discoverability ?? 'local',

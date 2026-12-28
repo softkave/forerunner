@@ -71,7 +71,7 @@ export async function getMongoUriForInstance(params: {
   preferLocalhost?: boolean;
   includeTls?: boolean;
 }) {
-  const {instanceNumber, mongoRunConfig, logger} = params;
+  const {instanceNumber, mongoRunConfig} = params;
 
   const hostnames = compileHostnames({
     hostnames: mongoRunConfig.hostnames[instanceNumber - 1],
@@ -80,7 +80,7 @@ export async function getMongoUriForInstance(params: {
     ? getFirstLocalhostBindIp({hostnames}) || hostnames[0]
     : getFirstNonLocalhostBindIp({hostnames}) || hostnames[0];
   const host = `${logicalHostname}:${mongoRunConfig.ports[instanceNumber - 1]}`;
-  const uri = buildMongoUri({
+  return buildMongoUri({
     authority: host,
     path: params.database,
     queryParts: [],
@@ -88,8 +88,6 @@ export async function getMongoUriForInstance(params: {
     password: params.password,
     includeTls: params.includeTls,
   });
-  logger.log('Mongo URI:', uri);
-  return uri;
 }
 
 export function compileHostnames(params: {
@@ -146,7 +144,7 @@ export async function getMongoUriForReplicaSet(params: {
   preferLocalhost?: boolean;
   includeTls?: boolean;
 }) {
-  const {mongoRunConfig, serverSelectionTimeoutMs = 5000, logger} = params;
+  const {mongoRunConfig, serverSelectionTimeoutMs = 5000} = params;
   const hostnamesPerInstance = mongoRunConfig.ports.map((_port, index) => {
     const hostnames = compileHostnames({
       hostnames: mongoRunConfig.hostnames[index] ?? [],
@@ -177,7 +175,7 @@ export async function getMongoUriForReplicaSet(params: {
     })
     .join(',');
 
-  const uri = buildMongoUri({
+  return buildMongoUri({
     authority,
     path: params.database,
     queryParts: [
@@ -188,8 +186,6 @@ export async function getMongoUriForReplicaSet(params: {
     password: params.password,
     includeTls: params.includeTls,
   });
-  logger.log('Mongo URI:', uri);
-  return uri;
 }
 
 export function generateMongoPassword() {

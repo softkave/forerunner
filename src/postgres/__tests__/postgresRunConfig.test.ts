@@ -16,7 +16,7 @@ describe('postgresRunConfigSchema', () => {
     expect(parsed.workingDir).toBe('.');
     expect(parsed.postgresVersion).toBe('18');
     expect(parsed.volumeName).toBe('test-pg');
-    expect(parsed.keep).toBe(false);
+    expect(parsed.keep).toBe(true);
     expect(parsed.authorization).toBe('disabled');
     expect(parsed.ssl).toBe('disabled');
     expect(parsed.discoverability).toBe('local');
